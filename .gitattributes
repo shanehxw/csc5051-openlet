@@ -1,0 +1,3 @@
+# Keep shell/Python sources LF so they run on the Linux training host.
+*.sh text eol=lf
+*.py text eol=lf

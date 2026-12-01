@@ -1,5 +1,10 @@
 import json
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_OPENLET_REPO_ROOT = _Path(__file__).resolve().parents[5]
+if str(_OPENLET_REPO_ROOT) not in _sys.path:
+    _sys.path.insert(0, str(_OPENLET_REPO_ROOT))
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -15,6 +20,7 @@ from PIL import Image
 from tqdm import trange
 from torch.utils.tensorboard import SummaryWriter
 from lingbotvla.utils.async_tb_writer import AsyncTBWriter
+from tools.swanlab.writer import SwanLabMirror
 from lingbotvla.checkpoint import build_checkpointer
 from lingbotvla.data import (
     OmniDataCollatorWithPacking,
@@ -574,6 +580,12 @@ def main():
     if args.train.global_rank == 0:
         log_dir=f"{args.train.output_dir}/runs/"
         writer = AsyncTBWriter(log_dir=log_dir)
+        if os.getenv("SWANLAB_ENABLE", "0") == "1":
+            writer = SwanLabMirror(
+                writer,
+                output_dir=args.train.output_dir,
+                config={**vars(args.model), **vars(args.data), **vars(args.train)},
+            )
         if args.train.use_wandb:
             wandb.init(
                 name=args.train.wandb_name,
