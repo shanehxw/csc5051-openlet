@@ -1,0 +1,38 @@
+# Experiment manifest: metadata only. Hyperparameters live in run.sh and are
+# snapshotted to $OUT/config.snapshot.yaml on every launch.
+id: exp01
+name: freeze_vl_full_action
+branch: CSC5051--freeze-vl-full-action--20261201
+created: 2026-12-01
+status: planned
+owner: shanehxw
+
+goal: >
+  Freeze the entire VL backbone (vision tower + language model) and train the
+  action side end to end, to isolate how much of the task1 gain comes from the
+  action head alone versus joint VL/action finetuning.
+
+freeze:
+  qwenvl: true            # modeling_lingbot_vla_v2.py: train_expert_only
+  visual: true            # implied by qwenvl (freeze_vision_encoder)
+  action_expert: false    # trained with the base lr
+  state_proj: false
+
+knobs:
+  train_expert_only: true
+  freeze_vision_encoder: true
+  drop_align_params: true
+
+baseline:
+  name: joint_finetune
+  note: same data/steps, qwenvl trainable (train_expert_only=false)
+
+metrics:
+  primary:
+    - training/loss
+    - training/vla_loss
+  watch:
+    - training/sequence_wise_loss
+    - training/grad_norm
+    - training/lr
+    - steptime

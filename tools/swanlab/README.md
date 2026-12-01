@@ -12,7 +12,26 @@ SwanLab and rotates large DCP checkpoints.
 | `apply_patch.py` | idempotent patch of `tasks/vla/train_lingbotvla.py` |
 | `apply_config.py` | turns a training YAML into action-expert-only + no distillation |
 | `cleanup_dcp.py` | deletes old `model/ optimizer/ extra_state/`, keeps `hf_ckpt/` |
-| `run_task1_expert_only.sh` | norm stats → train → periodic DCP cleanup |
+| `experiments/exp00_smoke/` | 2-step smoke test (no checkpoint) |
+| `experiments/exp01_freeze_vl_full_action/` | exp01: freeze VL backbone, train action side only |
+
+## Experiments
+
+Each experiment lives in its own directory under `experiments/`, with a
+manifest, a launcher that reuses the scripts above, and a results table.
+
+| id | branch | freeze | trainable |
+|---|---|---|---|
+| exp01 | `CSC5051--freeze-vl-full-action--20261201` | `qwenvl` (vision + language) | action expert, state proj, action head |
+
+```bash
+bash tools/swanlab/experiments/exp00_smoke/run.sh      # 2-step smoke, isolated output
+bash tools/swanlab/experiments/exp01_freeze_vl_full_action/run.sh
+```
+
+`exp00_smoke` checks GPU visibility, runs 2 optimizer steps without saving a
+checkpoint, and fails on non-zero exit, missing `Step 2/`, NaN loss, or any
+`checkpoints/global_step_*`.
 
 ## Install
 
@@ -47,7 +66,7 @@ A `.bak` is written next to the YAML.
 
 ```bash
 export SWANLAB_API_KEY=...            # cloud mode; omit for local mode
-bash tools/swanlab/run_task1_expert_only.sh
+bash tools/swanlab/experiments/exp01_freeze_vl_full_action/run.sh
 ```
 
 Relative paths are derived from the script location:
@@ -56,7 +75,7 @@ Relative paths are derived from the script location:
 REPO_ROOT = <this clone>
 WORK_ROOT = parent of REPO_ROOT        # override with WORK_ROOT=...
 CFG       = $WORK_ROOT/configs/train/task1_parts_pick.yaml
-OUT       = $WORK_ROOT/outputs/task1_parts_pick
+OUT       = $WORK_ROOT/outputs/task1_parts_pick   # must match train.output_dir
 ```
 
 ## Env vars
@@ -65,7 +84,7 @@ OUT       = $WORK_ROOT/outputs/task1_parts_pick
 |---|---|---|
 | `SWANLAB_ENABLE` | `1` in launcher | wrap the writer |
 | `SWANLAB_PROJECT` | `OpenLET` | SwanLab project |
-| `SWANLAB_RUN_NAME` | `task1_expert_only_<MMDD-HHMM>` | run name |
+| `SWANLAB_RUN_NAME` | `exp01_freeze_vl_full_action_<MMDD-HHMM>` | run name |
 | `SWANLAB_MODE` | cloud if `SWANLAB_API_KEY`, else local | `cloud/local/disabled` |
 | `SWANLAB_LOGDIR` | `$OUT/swanlog` | local-mode files |
 | `WORK_ROOT` | parent of repo | data/config/output root |

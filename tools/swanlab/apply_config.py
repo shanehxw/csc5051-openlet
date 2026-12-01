@@ -5,6 +5,7 @@ Idempotent edits inside the ``train:`` block:
   - freeze_vision_encoder: true
   - lr: <value>                 (default 1e-4)
   - save_steps: <value>         (optional)
+  - output_dir: <path>          (optional; smoke tests use an isolated dir)
   - align_params: removed       (default; keep with --keep-align)
 
 Usage:
@@ -53,6 +54,7 @@ def main():
     p.add_argument("config")
     p.add_argument("--lr", default="1.0e-4")
     p.add_argument("--save-steps", default=None)
+    p.add_argument("--output-dir", default=None)
     p.add_argument("--keep-align", action="store_true")
     args = p.parse_args()
 
@@ -77,6 +79,9 @@ def main():
 
     if args.save_steps is not None:
         body, _ = set_train_value(body, "save_steps", args.save_steps, seen)
+
+    if args.output_dir is not None:
+        body, _ = set_train_value(body, "output_dir", args.output_dir, seen)
 
     missing = [
         (k, v)
