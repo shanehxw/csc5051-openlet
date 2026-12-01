@@ -101,7 +101,12 @@ class LeRobotDataset(BaseLeRobotDataset):
 
     def load_hf_dataset(self, features=None):
         episodes = self.episodes if self.episodes is not None else list(range(self.meta.total_episodes))
-        files = [str(self.root / self.meta.get_data_file_path(ep_idx)) for ep_idx in episodes]
+        # LeRobot v3 may store many episodes in one parquet file. Building the
+        # list per episode duplicates that file N times (500 x 208k rows here),
+        # so load each physical file once.
+        files = list(dict.fromkeys(
+            str(self.root / self.meta.get_data_file_path(ep_idx)) for ep_idx in episodes
+        ))
         hf_dataset = _hf_load_dataset("parquet", data_files=files, split="train")
         if features is not None:
             # available = set(hf_dataset.column_names)

@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 import torch.multiprocessing as mp
+mp.set_sharing_strategy("file_system")
 import torch
 import torch.distributed as dist
 
@@ -119,7 +120,13 @@ def worker_fn(indices):
     samples = [_global_dataset[i] for i in indices]
     # 2. Collate the list of dicts into a single large dict (Batch)
     batch = collate_dict(samples)
-    return batch
+    # Return plain numpy arrays: torch tensors would travel through
+    # torch.multiprocessing shared memory and can exhaust file descriptors /
+    # mmap slots on long scans (208k samples).
+    return {
+        key: value.numpy() if isinstance(value, torch.Tensor) else value
+        for key, value in batch.items()
+    }
 
 def get_batch_indices(target_ids, batch_size):
     return [target_ids[i:i + batch_size] for i in range(0, len(target_ids), batch_size)]

@@ -54,6 +54,7 @@ Defaults:
 | `SWANLAB_RUN_NAME` | `exp01_freeze_vl_full_action_<MMDD-HHMM>` |
 | `LR` | `1.0e-4` |
 | `SAVE_STEPS` | `20000` |
+| `GLOBAL_BATCH_SIZE` | `1`（单卡；原 4 是 4 卡配置） |
 | `CONDA_ENV` | `lingbotvla2` |
 | `MIN_FREE_GB` | `60`（低于此值拒绝启动） |
 | `DISK_GUARD_FREE_GB` | `45`（低于此值删最旧 DCP） |

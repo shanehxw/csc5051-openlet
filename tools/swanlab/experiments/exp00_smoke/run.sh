@@ -12,6 +12,13 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 WORK_ROOT="${WORK_ROOT:-$(dirname "$REPO_ROOT")}"
 LINGBOT_ROOT="$REPO_ROOT/kuavo_model/external_models/lingbot-vla-v2"
 
+# Optional local secrets (SwanLab key); never committed.
+if [ -f "$WORK_ROOT/.swanlab.env" ]; then
+  set -a
+  . "$WORK_ROOT/.swanlab.env"
+  set +a
+fi
+
 CFG="${CFG:-$WORK_ROOT/configs/train/task1_parts_pick.yaml}"
 NORM="${NORM:-$WORK_ROOT/configs/norm_stats/task1_parts_pick.json}"
 OUT="${OUT:-$WORK_ROOT/outputs/${EXP_ID}_${EXP_NAME}}"
@@ -58,13 +65,13 @@ python "$REPO_ROOT/tools/swanlab/apply_patch.py"
 if [ ! -f "$NORM" ]; then
   echo "[exp00] norm stats missing, computing -> $NORM"
   cd "$LINGBOT_ROOT"
-  bash train.sh scripts/compute_norm_stats.py "$CFG" 2>&1 | tee "$LOG.norm"
+  bash train.sh scripts/compute_norm_stats.py "$CFG" --data.num_workers 4 2>&1 | tee "$LOG.norm"
 fi
 
 # 4. Isolated copy of the config: frozen VL, no align, no checkpoint, no compile.
 cp "$CFG" "$SMOKE_CFG"
 python "$REPO_ROOT/tools/swanlab/apply_config.py" "$SMOKE_CFG" \
-  --lr 1.0e-4 --save-steps 999999 --output-dir "$OUT"
+  --lr 1.0e-4 --save-steps 999999 --output-dir "$OUT" --global-batch 1
 
 python - "$SMOKE_CFG" <<'PY'
 import re
@@ -92,11 +99,12 @@ cd "$LINGBOT_ROOT"
 export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 export TOKENIZERS_PARALLELISM=false
+export OPENLET_SKIP_FINAL_SAVE=1
 export SWANLAB_ENABLE=1
-export SWANLAB_PROJECT="${SWANLAB_PROJECT:-OpenLET}"
-export SWANLAB_RUN_NAME="${SWANLAB_RUN_NAME:-${EXP_ID}_${EXP_NAME}_$(date +%m%d-%H%M)}"
+export OPENLET_SWANLAB_PROJECT="${OPENLET_SWANLAB_PROJECT:-OpenLET}"
+export OPENLET_SWANLAB_RUN_NAME="${OPENLET_SWANLAB_RUN_NAME:-${EXP_ID}_${EXP_NAME}_$(date +%m%d-%H%M)}"
 export SWANLAB_MODE="${SWANLAB_MODE:-local}"
-export SWANLAB_LOGDIR="${SWANLAB_LOGDIR:-$OUT/swanlog}"
+export OPENLET_SWANLAB_LOGDIR="${OPENLET_SWANLAB_LOGDIR:-$OUT/swanlog}"
 
 set +e
 bash train.sh tasks/vla/train_lingbotvla.py "$SMOKE_CFG" 2>&1 | tee -a "$LOG"

@@ -6,6 +6,7 @@ Idempotent edits inside the ``train:`` block:
   - lr: <value>                 (default 1e-4)
   - save_steps: <value>         (optional)
   - output_dir: <path>          (optional; smoke tests use an isolated dir)
+  - global_batch_size: <n>      (optional; single GPU defaults to 1)
   - align_params: removed       (default; keep with --keep-align)
 
 Usage:
@@ -55,6 +56,7 @@ def main():
     p.add_argument("--lr", default="1.0e-4")
     p.add_argument("--save-steps", default=None)
     p.add_argument("--output-dir", default=None)
+    p.add_argument("--global-batch", type=int, default=None)
     p.add_argument("--keep-align", action="store_true")
     args = p.parse_args()
 
@@ -82,6 +84,13 @@ def main():
 
     if args.output_dir is not None:
         body, _ = set_train_value(body, "output_dir", args.output_dir, seen)
+
+    if args.global_batch is not None:
+        body, _ = set_train_value(body, "global_batch_size", str(args.global_batch), seen)
+        # The training loop has no true gradient accumulation: this value only
+        # feeds dataloader_batch_size, so keep it 1 on a single GPU.
+        if any(re.match(r"^  gradient_accumulation_steps:", l) for l in body):
+            body, _ = set_train_value(body, "gradient_accumulation_steps", "1", seen)
 
     missing = [
         (k, v)

@@ -125,6 +125,7 @@ LingBot-Depth / DINO, ~3.1G) before launch if `USE_ALIGN=0`.
 | `WORK_ROOT` | parent of repo | data/config/output root |
 | `CFG`, `OUT`, `NORM` | derived | explicit overrides |
 | `CONDA_ENV` | `lingbotvla2` | conda env |
+| `GLOBAL_BATCH_SIZE` | `1` | single-GPU batch; must equal micro × dp × accum |
 | `MIN_FREE_GB` | `60` | refuse to start below this free space |
 | `DISK_GUARD_FREE_GB` | `45` | prune oldest DCP below this free space |
 

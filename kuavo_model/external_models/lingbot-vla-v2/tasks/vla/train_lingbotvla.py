@@ -1156,7 +1156,11 @@ def main():
         helper.print_device_mem_info(f"VRAM usage after epoch {epoch + 1}")
         if reached_max_steps:
             already_saved = args.train.save_steps and global_step % args.train.save_steps == 0
-            if not already_saved:
+            if os.getenv("OPENLET_SKIP_FINAL_SAVE", "0") == "1":
+                logger.info_rank0(
+                    "Skipping final checkpoint save (OPENLET_SKIP_FINAL_SAVE=1)"
+                )
+            elif not already_saved:
                 helper.empty_cache()
                 save_checkpoint_path = os.path.join(args.train.save_checkpoint_path, f"global_step_{global_step}")
                 state = {

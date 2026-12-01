@@ -16,6 +16,13 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 WORK_ROOT="${WORK_ROOT:-$(dirname "$REPO_ROOT")}"
 LINGBOT_ROOT="$REPO_ROOT/kuavo_model/external_models/lingbot-vla-v2"
 
+# Optional local secrets (SwanLab key); never committed.
+if [ -f "$WORK_ROOT/.swanlab.env" ]; then
+  set -a
+  . "$WORK_ROOT/.swanlab.env"
+  set +a
+fi
+
 CFG="${CFG:-$WORK_ROOT/configs/train/task1_parts_pick.yaml}"
 NORM="${NORM:-$WORK_ROOT/configs/norm_stats/task1_parts_pick.json}"
 # Must match train.output_dir in CFG: checkpoints, runs/ and swanlog/ are all
@@ -25,6 +32,7 @@ OUT="${OUT:-$WORK_ROOT/outputs/task1_parts_pick}"
 # Hyperparameters (override from the environment; snapshotted into $OUT).
 LR="${LR:-1.0e-4}"
 SAVE_STEPS="${SAVE_STEPS:-20000}"
+GLOBAL_BATCH_SIZE="${GLOBAL_BATCH_SIZE:-1}"
 
 mkdir -p "$OUT/logs"
 LOG="$OUT/logs/train-$(date +%Y%m%d-%H%M).log"
@@ -64,7 +72,7 @@ python "$REPO_ROOT/tools/swanlab/apply_patch.py"
 # 2. Freeze VL + train action. apply_config.py is idempotent and writes a .bak
 #    next to the YAML on the first change.
 python "$REPO_ROOT/tools/swanlab/apply_config.py" "$CFG" \
-  --lr "$LR" --save-steps "$SAVE_STEPS"
+  --lr "$LR" --save-steps "$SAVE_STEPS" --global-batch "$GLOBAL_BATCH_SIZE"
 
 # 3. Fail fast if the YAML is not in the frozen-VL state. Parsed by hand (no
 #    pyyaml dependency) so the check works on any training host.
@@ -103,9 +111,9 @@ export PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 export TOKENIZERS_PARALLELISM=false
 export SWANLAB_ENABLE=1
-export SWANLAB_PROJECT="${SWANLAB_PROJECT:-OpenLET}"
-export SWANLAB_RUN_NAME="${SWANLAB_RUN_NAME:-${EXP_ID}_${EXP_NAME}_$(date +%m%d-%H%M)}"
-export SWANLAB_LOGDIR="${SWANLAB_LOGDIR:-$OUT/swanlog}"
+export OPENLET_SWANLAB_PROJECT="${OPENLET_SWANLAB_PROJECT:-OpenLET}"
+export OPENLET_SWANLAB_RUN_NAME="${OPENLET_SWANLAB_RUN_NAME:-${EXP_ID}_${EXP_NAME}_$(date +%m%d-%H%M)}"
+export OPENLET_SWANLAB_LOGDIR="${OPENLET_SWANLAB_LOGDIR:-$OUT/swanlog}"
 if [ -z "${SWANLAB_MODE:-}" ]; then
   if [ -n "${SWANLAB_API_KEY:-}" ]; then
     export SWANLAB_MODE=cloud
@@ -135,11 +143,11 @@ trap 'kill $CLEAN_PID $GUARD_PID 2>/dev/null || true' EXIT
 
 if [ ! -f "$NORM" ]; then
   echo "[norm] computing norm stats -> $NORM"
-  bash train.sh scripts/compute_norm_stats.py "$CFG" 2>&1 | tee "$LOG.norm"
+  bash train.sh scripts/compute_norm_stats.py "$CFG" --data.num_workers 4 2>&1 | tee "$LOG.norm"
 fi
 
 echo "[exp01] repo=$REPO_ROOT"
 echo "[exp01] config=$CFG"
-echo "[exp01] swanlab project=$SWANLAB_PROJECT run=$SWANLAB_RUN_NAME mode=$SWANLAB_MODE"
+echo "[exp01] swanlab project=$OPENLET_SWANLAB_PROJECT run=$OPENLET_SWANLAB_RUN_NAME mode=$SWANLAB_MODE"
 echo "[exp01] log=$LOG"
 bash train.sh tasks/vla/train_lingbotvla.py "$CFG" 2>&1 | tee -a "$LOG"

@@ -270,6 +270,15 @@ def load_model_weights(
                     _dispatch_parameter(model, name, tensor, dtensor_factory)
             else:
                 if post_training:
+                    # With `align_params` removed (frozen-VL / no distillation)
+                    # the checkpoint still carries the alignment query/head
+                    # weights. They are training-only, so skip them instead of
+                    # failing the strict post-training load.
+                    if any(tok in name.lower() for tok in ("align", "task_proj")):
+                        logger.info_rank0(
+                            f">>> Skipping align-only checkpoint key: {name}"
+                        )
+                        continue
                     error_msg = f"Unexpected key '{name}' found in state dict during Post-Training. This is not allowed!!!"
                     logger.info_rank0(error_msg)
                     raise KeyError(error_msg)
