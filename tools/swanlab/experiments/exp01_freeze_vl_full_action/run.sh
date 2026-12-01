@@ -35,6 +35,29 @@ conda activate "${CONDA_ENV:-lingbotvla2}"
 # Pin one GPU early so norm stats and training use the same device.
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 
+# Hard preflight: no GPU or too little free space must fail before model load.
+MIN_FREE_GB="${MIN_FREE_GB:-60}"
+DISK_GUARD_FREE_GB="${DISK_GUARD_FREE_GB:-45}"
+if ! nvidia-smi -L 2>/dev/null | grep -q "GPU"; then
+  echo "[exp01] FAIL: no GPU visible (nvidia-smi -L is empty)"
+  exit 2
+fi
+
+free_gb() { df -P -B1 "$1" | awk 'NR==2 {printf "%d", $4 / 1000000000}'; }
+FREE_GB="$(free_gb "$WORK_ROOT")"
+echo "[exp01] free before start: ${FREE_GB}GB (min ${MIN_FREE_GB}GB)"
+if [ "$FREE_GB" -lt "$MIN_FREE_GB" ]; then
+  echo "[exp01] FAIL: not enough free space on $WORK_ROOT"
+  exit 3
+fi
+
+# Keep compile/temp caches off the small root overlay.
+export TORCHINDUCTOR_CACHE_DIR="${TORCHINDUCTOR_CACHE_DIR:-$WORK_ROOT/cache/inductor}"
+export TRITON_CACHE_DIR="${TRITON_CACHE_DIR:-$WORK_ROOT/cache/triton}"
+export TMPDIR="${TMPDIR:-$WORK_ROOT/tmp}"
+export HF_HOME="${HF_HOME:-$WORK_ROOT/cache/hf}"
+mkdir -p "$TORCHINDUCTOR_CACHE_DIR" "$TRITON_CACHE_DIR" "$TMPDIR" "$HF_HOME"
+
 # 1. Idempotent SwanLab wire-in of the training entrypoint.
 python "$REPO_ROOT/tools/swanlab/apply_patch.py"
 
@@ -100,7 +123,15 @@ cleanup_loop() {
 }
 cleanup_loop &
 CLEAN_PID=$!
-trap 'kill $CLEAN_PID 2>/dev/null || true' EXIT
+
+# Proactive guard: free the oldest DCP before the disk gets close to full.
+python "$REPO_ROOT/tools/swanlab/disk_guard.py" \
+  --checkpoints "$OUT/checkpoints" \
+  --free-gb "$DISK_GUARD_FREE_GB" --interval 10 \
+  >>"$OUT/logs/disk_guard.log" 2>&1 &
+GUARD_PID=$!
+
+trap 'kill $CLEAN_PID $GUARD_PID 2>/dev/null || true' EXIT
 
 if [ ! -f "$NORM" ]; then
   echo "[norm] computing norm stats -> $NORM"

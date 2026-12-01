@@ -36,6 +36,21 @@ if ! nvidia-smi -L 2>/dev/null | grep -q "GPU"; then
   exit 2
 fi
 
+MIN_FREE_GB="${MIN_FREE_GB:-60}"
+free_gb() { df -P -B1 "$1" | awk 'NR==2 {printf "%d", $4 / 1000000000}'; }
+FREE_GB="$(free_gb "$WORK_ROOT")"
+echo "[exp00] free before start: ${FREE_GB}GB (min ${MIN_FREE_GB}GB)"
+if [ "$FREE_GB" -lt "$MIN_FREE_GB" ]; then
+  echo "[exp00] FAIL: not enough free space on $WORK_ROOT" | tee -a "$LOG"
+  exit 3
+fi
+
+export TORCHINDUCTOR_CACHE_DIR="${TORCHINDUCTOR_CACHE_DIR:-$WORK_ROOT/cache/inductor}"
+export TRITON_CACHE_DIR="${TRITON_CACHE_DIR:-$WORK_ROOT/cache/triton}"
+export TMPDIR="${TMPDIR:-$WORK_ROOT/tmp}"
+export HF_HOME="${HF_HOME:-$WORK_ROOT/cache/hf}"
+mkdir -p "$TORCHINDUCTOR_CACHE_DIR" "$TRITON_CACHE_DIR" "$TMPDIR" "$HF_HOME"
+
 # 2. Idempotent SwanLab wire-in of the training entrypoint.
 python "$REPO_ROOT/tools/swanlab/apply_patch.py"
 

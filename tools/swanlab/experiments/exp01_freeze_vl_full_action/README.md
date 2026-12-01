@@ -42,8 +42,8 @@ The script does, in order:
    `train_expert_only`, `freeze_vision_encoder`, `lr`, drops `align_params`;
 3. verifies the YAML really is in the frozen-VL state and aborts otherwise;
 4. snapshots the patched YAML to `$OUT/config.snapshot.exp01.yaml`;
-5. computes norm stats if missing, then launches `train.sh` with a background
-   DCP rotation loop.
+5. computes norm stats if missing, checks GPU + free space, then launches
+   `train.sh` with a DCP rotation loop and a proactive disk guard.
 
 Defaults:
 
@@ -55,6 +55,8 @@ Defaults:
 | `LR` | `1.0e-4` |
 | `SAVE_STEPS` | `20000` |
 | `CONDA_ENV` | `lingbotvla2` |
+| `MIN_FREE_GB` | `60`（低于此值拒绝启动） |
+| `DISK_GUARD_FREE_GB` | `45`（低于此值删最旧 DCP） |
 
 ## Results
 

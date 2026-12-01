@@ -12,6 +12,7 @@ SwanLab and rotates large DCP checkpoints.
 | `apply_patch.py` | idempotent patch of `tasks/vla/train_lingbotvla.py` |
 | `apply_config.py` | turns a training YAML into action-expert-only + no distillation |
 | `cleanup_dcp.py` | deletes old `model/ optimizer/ extra_state/`, keeps `hf_ckpt/` |
+| `disk_guard.py` | watches free space and prunes old DCP before the disk fills |
 | `experiments/exp00_smoke/` | 2-step smoke test (no checkpoint) |
 | `experiments/exp01_freeze_vl_full_action/` | exp01: freeze VL backbone, train action side only |
 
@@ -78,6 +79,40 @@ CFG       = $WORK_ROOT/configs/train/task1_parts_pick.yaml
 OUT       = $WORK_ROOT/outputs/task1_parts_pick   # must match train.output_dir
 ```
 
+## Disk safety (150G)
+
+Two gates run on every launch:
+
+1. **Preflight**: refuse to start if free space on `WORK_ROOT` is below
+   `MIN_FREE_GB` (default 60G), or if no GPU is visible.
+2. **Disk guard**: `disk_guard.py` checks every 10s; below
+   `DISK_GUARD_FREE_GB` (default 45G) it deletes the oldest completed step's
+   `model/ optimizer/ extra_state/`, keeps `hf_ckpt/`, and never touches the
+   newest step. Log: `$OUT/logs/disk_guard.log`.
+
+Compile/temp caches are redirected away from the 30G root overlay:
+
+```bash
+TORCHINDUCTOR_CACHE_DIR=$WORK_ROOT/cache/inductor
+TRITON_CACHE_DIR=$WORK_ROOT/cache/triton
+TMPDIR=$WORK_ROOT/tmp
+HF_HOME=$WORK_ROOT/cache/hf
+```
+
+Budget at 150G (fp32 hf_ckpt ~25.4G, DCP ~33G):
+
+| state | size |
+|---|---:|
+| base (weights + data + code) | ~21G |
+| keep 20k hf + 40k hf | ~51G |
+| one DCP at a time | ~33G |
+| caches/tmp | ~10G |
+| **peak** | **~115G** |
+
+Keeping two DCPs would reach ~138G+ with almost no margin, so the guard's job
+is to ensure only the newest DCP survives. Delete the unused teachers (MoGe /
+LingBot-Depth / DINO, ~3.1G) before launch if `USE_ALIGN=0`.
+
 ## Env vars
 
 | var | default | meaning |
@@ -90,6 +125,8 @@ OUT       = $WORK_ROOT/outputs/task1_parts_pick   # must match train.output_dir
 | `WORK_ROOT` | parent of repo | data/config/output root |
 | `CFG`, `OUT`, `NORM` | derived | explicit overrides |
 | `CONDA_ENV` | `lingbotvla2` | conda env |
+| `MIN_FREE_GB` | `60` | refuse to start below this free space |
+| `DISK_GUARD_FREE_GB` | `45` | prune oldest DCP below this free space |
 
 ## Logs
 
@@ -98,6 +135,7 @@ $OUT/
 ├── logs/train-<ts>.log       # full stdout
 ├── logs/train-<ts>.log.norm  # norm-stats phase
 ├── logs/cleanup.log          # DCP rotation
+├── logs/disk_guard.log       # proactive free-space guard
 ├── runs/                     # TensorBoard events
 ├── swanlog/                  # SwanLab local mode
 └── checkpoints/
