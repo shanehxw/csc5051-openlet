@@ -27,14 +27,14 @@ class SwanLabMirror:
         self._step = None
         self.enabled = False
 
-        project = project or os.getenv("SWANLAB_PROJECT", "OpenLET")
+        project = project or os.getenv("OPENLET_SWANLAB_PROJECT", "OpenLET")
         mode = mode or os.getenv("SWANLAB_MODE") or (
             "cloud" if os.getenv("SWANLAB_API_KEY") else "local"
         )
-        experiment_name = experiment_name or os.getenv("SWANLAB_RUN_NAME") or (
+        experiment_name = experiment_name or os.getenv("OPENLET_SWANLAB_RUN_NAME") or (
             f"run_{time.strftime('%Y%m%d-%H%M%S')}"
         )
-        logdir = os.getenv("SWANLAB_LOGDIR") or os.path.join(
+        logdir = os.getenv("OPENLET_SWANLAB_LOGDIR") or os.path.join(
             output_dir or ".", "swanlog"
         )
 
