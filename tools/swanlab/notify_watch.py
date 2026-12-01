@@ -96,9 +96,26 @@ def save_state(path, state):
     Path(path).write_text(json.dumps(sorted(state)), encoding="utf-8")
 
 
-def last_value(text, key):
-    vals = re.findall(rf"{re.escape(key)}\s+([0-9.eE+\-]+)", text)
+def field_value(text, key):
+    """Match the field name exactly, not substrings like VLA_Loss/Expert_LR."""
+    vals = re.findall(
+        rf"(?:^|[,;]\s*){re.escape(key)}\s+([0-9.eE+\-]+)",
+        text,
+        flags=re.M,
+    )
     return vals[-1] if vals else "?"
+
+
+def step_value(text):
+    vals = re.findall(r"Step (\d+)/", text)
+    return vals[-1] if vals else "?"
+
+
+def last_value(text, key):
+    # kept for compatibility with older call sites
+    if key == "Step":
+        return step_value(text)
+    return field_value(text, key)
 
 
 def last_error_line(text):
@@ -218,9 +235,27 @@ def main():
     ap.add_argument("--env-file", default=DEFAULT_ENV)
     ap.add_argument("--interval", type=float, default=30.0)
     ap.add_argument("--test", action="store_true")
+    ap.add_argument("--status", action="store_true")
     args = ap.parse_args()
 
     webhook, secret = read_env(args.env_file)
+
+    if args.status:
+        train = newest(args.train_glob)
+        text = read_tail(train) if train else ""
+        send(
+            webhook,
+            secret,
+            "\n".join([
+                "[OpenLET] exp01 当前状态",
+                f"1. Step：{step_value(text)} / 40000",
+                f"2. 总 Loss：{field_value(text, 'Loss')}",
+                f"3. VLA_Loss：{field_value(text, 'VLA_Loss')}",
+                f"4. 单步耗时：{field_value(text, 'StepTime')} s",
+                "5. 说明：Depth / FutureVideo / RouterZ 为 0 是关闭蒸馏的结果，不是总 Loss",
+            ]),
+        )
+        return
 
     if args.test:
         send(
