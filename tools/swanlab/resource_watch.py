@@ -1,14 +1,13 @@
-"""Resource + liveness monitor for the OpenLET exp01 run.
+"""Anomaly-only resource monitor for the OpenLET exp01 run.
 
-Every 5 minutes for the first 2 hours:
-  - disk free on WORK_ROOT
-  - available system RAM
-  - free GPU memory
-  - training process alive
-  - fatal errors / OOM in the newest train log
+Checks every 5 minutes for 2 hours. Sends a Feishu alert only when:
+  - disk free on WORK_ROOT < threshold
+  - available system RAM < threshold
+  - free GPU memory < threshold
+  - training process is gone
+  - OOM / RuntimeError appears in the newest train log
 
-Sends Feishu alerts only on thresholds or anomalies (with cooldown), plus one
-start/end message. Signed with FEISHU_SECRET.
+No routine "started/ended/step" messages. Signed with FEISHU_SECRET.
 """
 
 import argparse
@@ -75,11 +74,7 @@ def ram_available_gb():
 def gpu_free_gb():
     try:
         out = subprocess.check_output(
-            [
-                "nvidia-smi",
-                "--query-gpu=memory.free",
-                "--format=csv,noheader,nounits",
-            ],
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
             text=True,
             timeout=10,
         )
@@ -95,8 +90,6 @@ def training_alive():
             ["pgrep", "-f", "tasks/vla/train_lingbotvla.py"], text=True
         )
         return bool(out.strip())
-    except subprocess.CalledProcessError:
-        return False
     except Exception:
         return False
 
@@ -146,19 +139,8 @@ def main():
     webhook, secret = read_env(args.env_file)
     start = time.time()
     last_alert = {}
-    first = True
 
-    while True:
-        elapsed = time.time() - start
-        if elapsed > args.duration:
-            send(webhook, secret, "\n".join([
-                "[OpenLET] 资源监控结束",
-                f"1. 监控时长：{args.duration/3600:.1f} 小时",
-                f"2. 训练进程：{'alive' if training_alive() else 'NOT FOUND'}",
-                "3. 后续：notify watcher 继续推送 step / 异常事件",
-            ]))
-            return
-
+    while time.time() - start <= args.duration:
         disk = shutil.disk_usage(args.work_root).free / 1e9
         ram = ram_available_gb()
         gpu = gpu_free_gb()
@@ -166,6 +148,7 @@ def main():
         log = newest_log(args.log_glob)
         text = tail(log) if log else ""
         step = current_step(text)
+
         fatal = None
         for marker in (
             "CUDA out of memory",
@@ -177,77 +160,51 @@ def main():
                 fatal = marker
                 break
 
-        metrics = (
-            f"step={step} disk_free={disk:.1f}G ram_avail={ram:.1f}G "
-            f"gpu_free={gpu:.1f}G alive={alive}"
-        )
-
-        if first:
-            lines = [
-                "[OpenLET] 资源监视已启动",
-                f"1. 频率：每 {args.interval/60:.0f} 分钟，持续 {args.duration/3600:.1f} 小时",
-                f"2. 磁盘可用：{disk:.1f} GB（阈值 {args.disk_min_gb:.0f} GB）",
-                f"3. 系统内存可用：{ram:.1f} GB（阈值 {args.ram_min_gb:.0f} GB）",
-                f"4. GPU 可用显存：{gpu:.1f} GB（阈值 {args.gpu_min_gb:.0f} GB）",
-                f"5. 训练进程：{'alive' if alive else 'NOT FOUND'}",
-            ]
-            if disk < args.disk_min_gb:
-                lines.append(f"6. 注意：磁盘已低于阈值（{disk:.1f} GB）")
-            if ram < args.ram_min_gb:
-                lines.append(f"6. 注意：系统内存已低于阈值（{ram:.1f} GB）")
-            if gpu >= 0 and gpu < args.gpu_min_gb:
-                lines.append(f"6. 注意：GPU 可用显存已低于阈值（{gpu:.1f} GB）")
-            send(webhook, secret, "\n".join(lines))
-            for key in ("disk", "ram", "gpu", "dead", "fatal"):
-                last_alert[key] = time.time()
-            first = False
-        else:
-            now = time.time()
-            if disk < args.disk_min_gb and now - last_alert.get("disk", 0) > COOLDOWN:
-                send(webhook, secret, "\n".join([
-                    "[OpenLET] 磁盘空间告警",
-                    f"1. 当前可用：{disk:.1f} GB",
-                    f"2. 阈值：{args.disk_min_gb:.0f} GB",
-                    f"3. 当前 step：{step}",
-                    "4. 建议：检查 checkpoint / 日志，必要时停止训练",
-                ]))
-                last_alert["disk"] = now
-            if ram < args.ram_min_gb and now - last_alert.get("ram", 0) > COOLDOWN:
-                send(webhook, secret, "\n".join([
-                    "[OpenLET] 系统内存告警",
-                    f"1. 当前可用：{ram:.1f} GB",
-                    f"2. 阈值：{args.ram_min_gb:.0f} GB",
-                    f"3. 当前 step：{step}",
-                ]))
-                last_alert["ram"] = now
-            if gpu >= 0 and gpu < args.gpu_min_gb and now - last_alert.get("gpu", 0) > COOLDOWN:
-                send(webhook, secret, "\n".join([
-                    "[OpenLET] GPU 显存告警",
-                    f"1. 当前可用：{gpu:.1f} GB",
-                    f"2. 阈值：{args.gpu_min_gb:.0f} GB",
-                    f"3. 当前 step：{step}",
-                    "4. 风险：继续下降可能 OOM",
-                ]))
-                last_alert["gpu"] = now
-            if not alive and now - last_alert.get("dead", 0) > COOLDOWN:
-                send(webhook, secret, "\n".join([
-                    "[OpenLET] 训练进程消失",
-                    "1. 状态：pgrep 找不到 train_lingbotvla.py",
-                    f"2. 最后 step：{step}",
-                    f"3. 日志：{log or 'no train log'}",
-                    "4. 建议：检查 tmux exp01 与日志末尾",
-                ]))
-                last_alert["dead"] = now
-            if fatal and now - last_alert.get("fatal", 0) > COOLDOWN:
-                err = error_line(text)
-                send(webhook, secret, "\n".join([
-                    "[OpenLET] 训练异常",
-                    f"1. 类型：{fatal}",
-                    f"2. 当前 step：{step}",
-                    f"3. 关键错误：{err}",
-                    "4. 建议：查看 train 日志末尾并人工处理",
-                ]))
-                last_alert["fatal"] = now
+        now = time.time()
+        if disk < args.disk_min_gb and now - last_alert.get("disk", 0) > COOLDOWN:
+            send(webhook, secret, "\n".join([
+                "[OpenLET] 磁盘空间告警",
+                f"1. 当前可用：{disk:.1f} GB",
+                f"2. 阈值：{args.disk_min_gb:.0f} GB",
+                f"3. 当前 step：{step}",
+                "4. 处理：检查 checkpoint / 日志，必要时停止训练",
+            ]))
+            last_alert["disk"] = now
+        if ram < args.ram_min_gb and now - last_alert.get("ram", 0) > COOLDOWN:
+            send(webhook, secret, "\n".join([
+                "[OpenLET] 系统内存告警",
+                f"1. 当前可用：{ram:.1f} GB",
+                f"2. 阈值：{args.ram_min_gb:.0f} GB",
+                f"3. 当前 step：{step}",
+            ]))
+            last_alert["ram"] = now
+        if gpu >= 0 and gpu < args.gpu_min_gb and now - last_alert.get("gpu", 0) > COOLDOWN:
+            send(webhook, secret, "\n".join([
+                "[OpenLET] GPU 显存告警",
+                f"1. 当前可用：{gpu:.1f} GB",
+                f"2. 阈值：{args.gpu_min_gb:.0f} GB",
+                f"3. 当前 step：{step}",
+                "4. 风险：继续下降可能 OOM",
+            ]))
+            last_alert["gpu"] = now
+        if not alive and now - last_alert.get("dead", 0) > COOLDOWN:
+            send(webhook, secret, "\n".join([
+                "[OpenLET] 训练进程消失",
+                "1. 状态：pgrep 找不到 train_lingbotvla.py",
+                f"2. 最后 step：{step}",
+                f"3. 日志：{log or 'no train log'}",
+                "4. 处理：检查 tmux exp01 与日志末尾",
+            ]))
+            last_alert["dead"] = now
+        if fatal and now - last_alert.get("fatal", 0) > COOLDOWN:
+            send(webhook, secret, "\n".join([
+                "[OpenLET] 训练异常",
+                f"1. 类型：{fatal}",
+                f"2. 当前 step：{step}",
+                f"3. 关键错误：{error_line(text)}",
+                "4. 处理：查看 train 日志末尾并人工处理",
+            ]))
+            last_alert["fatal"] = now
 
         time.sleep(max(30.0, args.interval))
 
