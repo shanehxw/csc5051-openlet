@@ -140,7 +140,7 @@ def main():
     ap.add_argument("--duration", type=float, default=7200.0)
     ap.add_argument("--disk-min-gb", type=float, default=20.0)
     ap.add_argument("--ram-min-gb", type=float, default=20.0)
-    ap.add_argument("--gpu-min-gb", type=float, default=20.0)
+    ap.add_argument("--gpu-min-gb", type=float, default=5.0)
     args = ap.parse_args()
 
     webhook, secret = read_env(args.env_file)
