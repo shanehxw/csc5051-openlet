@@ -1,262 +1,79 @@
-<div align="center">
+# OpenLET Task 1 — CSC5051/CSC6052/MDS5110 Final Project
 
-<h1 align="center">LeTools-Learning</h1>
+**Task-Aware but Timing-Mismatched: Diagnosing Remote Inference Latency in a Frozen-Vision VLA for Pick-and-Place**
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
-[![LeRobot](https://img.shields.io/badge/LeRobot-0.5.2-green.svg)](https://github.com/huggingface/lerobot)
-[![ROS](https://img.shields.io/badge/ROS-Noetic-22314E.svg)](http://wiki.ros.org/noetic)
-[![Leju](https://img.shields.io/badge/Leju-Robotics-orange)](https://www.lejurobot.com/zh)
+Xingwei Huang (Student ID: 226040574), School of Science and Engineering, CUHK-Shenzhen.
 
-📖 [完整文档](https://www.letools.lejurobot.com)
+- **Final report:** [`report/CSC5051_Final_Report_Xingwei_Huang_226040574.pdf`](report/CSC5051_Final_Report_Xingwei_Huang_226040574.pdf)
+- **Report source:** [`report/report.tex`](report/report.tex)
+- **Curated project archive:** [`openlet_final/`](openlet_final/)
+- **Upstream framework README:** [`README_UPSTREAM.md`](README_UPSTREAM.md)
 
-</div>
+## Question
 
----
-## 🚀 News
-- **[2026-05-30]** : 支持lerobot0.5.2内置的10种模型与原版模型(LingbotVLA,LingbotVLA-v2 pi0, pi0fast, pi05, gr00tN1.7)
-- **[2026-08-26]** : 我们推出[Kuavo-VLA-1.0](https://model.lejurobot.com/kuavo-vla-1), 一款基于Kuavo本体与工业场景的垂域大模型。使用方法见[完整文档](https://www.letools.lejurobot.com)
-- **[2026-09-20]** : LeTools-Learning v2.0，新增多种policy、SG100灵巧手末端、Kuavo 5W全身控制和全身VLA案例。详情见 [更新日志](docs/updates/v2_0.md)
-- **[2026-11-12]** : LeTools-Learning v2.1，新增 DAgger 人工介入采集、统一异步推理与 RTC 训练/推理支持，优化部署控制、SG100 和离线评测。详情见 [更新日志](docs/updates/v2_1.md)
+OpenLET Task 1 asks a simulated humanoid to pick three cylinders from a bin and place them into a target bin with a fixed 18-dimensional right-arm action space (`Pick and Place`, 640×480, 10 Hz, 700 steps, head + right-wrist cameras). We ask why a 40,000-step post-trained vision-language-action (VLA) policy, which visibly performs the task structure, still succeeds in 0 of 1 diagnostic episode: is the failure missing task knowledge, policy imprecision, or the remote-inference/local-simulation execution loop?
 
-## ✨ 核心特性
+## Headline findings
 
-| 特性 | 说明 |
-|:---:|:---|
-| 📦 **数据转换** | Rosbag → LeRobot Dataset v3 格式 |
-| 🧠 **lerobot集成** | 模仿学习（ACT、DPT、Multi-task DIT）+ VLA（PI0、PI0_FAST、PI0.5、GR00T N1.5、WALL-X、XVLA、SmolVLA）|
-| 🔌 **外部模型** | Kuavo-VLA-1.0 / Pi0 / Pi0.5 / GR00T N1.7 / LingbotVla / LingbotVla-v2 / Xiaomi-Robotics-0 / Xiaomi-Robotics-1 / Galaxea G0.5 / Wall-X-0.5 |
-| 🚀 **仿真&真机** | Kuavo 仿真与真机部署评测流程 |
-| 🦾 **多平台支持** | Kuavo 4 Pro · Kuavo 5 · Kuavo 5W · Roban2|
+1. **The leading explanation is a timing mismatch, not missing task knowledge.** The policy ran on a cloud L40S reached through an SSH tunnel while MuJoCo ran locally. A 700-step episode at 10 Hz has a 70 s nominal clock, but the archived episodes took **683–778 s** (9.8–11.1× slower). Remote chunks took **≈3.5 s** for OpenLET-40k and **6.24 s mean (p95 14.85 s, max 22.45 s)** for zero-shot LET. A 25-step chunk spans 2.5 s, so the 3.5 s response already exceeds the action horizon; in the async LET run the queue underruns by about 5 s per chunk, and in the sync 40k runs the policy loop blocks at every chunk boundary.
+2. **The 40k policy is not task-ignorant.** Zero-shot LET does not attempt a grasp. OpenLET-40k reaches, closes, and withdraws about eight times per 700-step episode; the fingers close on empty space near the target. The observed 1–2 cm offset is therefore treated as a symptom of the latency-bound loop, not proof of a policy precision deficit.
+3. **Secondary adaptation result.** Rank-8 LoRA on 24 vision-transformer blocks (3.15 M parameters), full training of the 109.1 M visual mergers, and continued action-expert training reduce validation VLA flow-matching loss from **0.05284 to 0.03546** over 10,000 steps (**−32.9%** relative; total loss 0.05438 → 0.03676, −32.4%).
+4. **No closed-loop gain is claimed.** The 10k checkpoint is an unmerged PEFT-named DCP, no post-LoRA simulator rollout exists, and the 50 validation episodes were seen by the 40k base model (the split was introduced after base training). The latency explanation is a leading cause, not causally proven, because no local-in-container 40k control was run.
 
----
+### Diagnostic rollouts (seed 28, one episode per condition)
 
-## 📋 环境要求
+| Policy | h | Success | Steps | Wall-clock (s) | Slowdown vs 70 s nominal | Reach–close cycles |
+|---|---:|---:|---:|---:|---:|---:|
+| LET (zero-shot) | 25 | 0/1 | 700 | 739.4 | 10.6× | 0 |
+| OpenLET-40k | 25 | 0/1 | 700 | 778.0 | 11.1× | ≈8 |
+| OpenLET-40k | 50 | 0/1 | 700 | 683.2 | 9.8× | ≈8 |
 
-推荐环境：
+### LoRA validation record
 
-- Ubuntu 20.04
-- Python 3.12
-- ROS Noetic
-- 支持 CUDA 的 NVIDIA GPU（训练需要）
-- Conda / Miniforge
-- Docker 与 NVIDIA Container Toolkit（仿真或容器化 ROS 工作流需要）
+| Step | Total loss | VLA flow loss |
+|---:|---:|---:|
+| 0 | 0.054382 | 0.052841 |
+| 10,000 | 0.036758 | 0.035462 |
 
----
+## Repository map
 
-## 🛠️ 安装
+| Path | What it contains |
+|---|---|
+| `report/` | Final PDF, LaTeX source, figures, derived CSV data, figure regeneration script |
+| `openlet_final/README.md` | Curated project archive: architecture, diagnostics, timing audit, artifact status |
+| `openlet_final/docs/` | System design, diagnostics/timing analysis, reproduction/artifact notes |
+| `openlet_final/configs/` | Task 1 submission configs and LoRA training configs (paths sanitized) |
+| `openlet_final/patches/` | LoRA training patch, optimizer update, episode split, merge/export script |
+| `openlet_final/eval/` | Remote eval sidecar, JPEG server, client configs, Docker precheck |
+| `openlet_final/submission/` | Dockerfile, packaging/self-check scripts, launcher template |
+| `openlet_final/results/` | Rollout CSVs, LET latency chunks, LoRA 10k validation metrics/split, camera montages |
+| `tools/swanlab/` | SwanLab mirror, checkpoint verification, completion/disk monitoring used during training |
+| `kuavo_*`, `configs/`, `third_party/` | Upstream LeTools-Learning framework code (see `README_UPSTREAM.md`) |
 
-**1. 克隆仓库**
+## Reproduce the report figures and PDF
 
-```bash
-git clone https://github.com/LejuRobotics/LeTools-Learning.git
-cd LeTools-Learning
-```
-
-**2. 创建环境**
-
-```bash
-conda create -n letools python=3.12
-conda activate letools
-```
-
-**3. 一键安装依赖**
+Only the figure regeneration needs Python + matplotlib; building the PDF needs a LaTeX toolchain with `latexmk` and `bibtex`.
 
 ```bash
-source /opt/ros/noetic/setup.bash
-chmod +x setup_env.sh
-bash setup_env.sh
+cd report
+python -m pip install matplotlib
+python -X utf8 scripts/make_figures.py
+latexmk -pdf -interaction=nonstopmode -halt-on-error report.tex
 ```
 
-> 📘 完整安装步骤见 [安装指南](https://www.letools.lejurobot.com/docs.html#get_started/installation.md)
+`make_figures.py` reads `report/data/action_traces.csv` and `report/data/validation_metrics.csv`; it does not need the original cloud logs. The PDF is 8 pages: 6 pages of main text plus references/statements and a one-page appendix.
 
----
+## What is not in this repository
 
-## 🚀 快速开始
+Model weights, LoRA DCP shards, Docker image tar/zip files, the full OpenLET simulator source, and raw multi-GB eval logs/videos are not committed. The archived report and `openlet_final/` keep the configs, patches, scripts, summary CSVs, loss records, and sanitized documentation needed to understand and rebuild the pipeline. Base checkpoints and data remain subject to the OpenLET challenge and model-owner access terms.
 
-### 📊 Step 1 — 数据转换：Rosbag → LeRobot
+## Limitations
 
-编辑 `configs/data/KuavoRosbag2Lerobot.yaml`：
+- Remote-inference/local-simulation latency is the leading explanation for the 0/1 rollouts, but no local-inference 40k control exists in the archive, so a residual policy or controller error cannot be excluded.
+- The LoRA validation split is post hoc relative to the 40k base model; the loss reduction is an adaptation diagnostic, not a held-out generalization claim for 40k.
+- LoRA, merger, and action-expert training happen together, so the 32.9% reduction is not attributable to LoRA alone.
+- There is no post-LoRA simulator success measurement; the 10k DCP still needs merge/export and multi-seed evaluation.
 
-```yaml
-rosbag:
-  mode: normal
-  rosbag_dir: /path/to/rosbags
-  target_dir: /path/to/output_parent
+## Credits and license
 
-dataset:
-  platform_type: "4pro"      # 4pro, 5, or 5w
-  eef_type: leju_claw        # leju_claw, rq2f85, or qiangnao
-  which_arm: both            # left, right, or both
-  task_description: "Pick and Place"
-```
-
-```bash
-python kuavo_data/CvtRosbag2Lerobot.py
-```
-
-> 输出目录：`/path/to/output_parent/lerobot` · 详情见 [数据准备](https://www.letools.lejurobot.com/docs.html#tutorials/data_preparation.md)
-
----
-
-### 🧠 Step 2 — 策略训练
-
-编辑配置文件，例如 `configs/train/lerobot/act.yaml`：
-
-```yaml
-dataset:
-  repo_id: "lerobot/your_dataset"  # 标识名，可任意起
-  root: /path/to/your/lerobot      # 本地 lerobot 数据集目录
-
-training:
-  resume: false
-  output_dir: "outputs/train/act"
-  job_name: "act"
-  batch_size: 32
-  steps: 100000
-  save_freq: 20000
-  num_workers: 8
-  seed: 1000
-```
-
-```bash
-python kuavo_model/train.py --policy act
-```
-
-<details>
-<summary>📝 常用训练参数</summary>
-
-| 参数 | 说明 |
-|:---|:---|
-| `--policy` | **必填**，支持：`act` `diffusion` `pi0` `pi0_fast` `pi05` `gr00t` `smolvla` `xvla` `multi_task_dit` `wall_x` |
-| `--mode simple` | 默认模式，先读 `total/<policy>_total.yaml`，再用 `<policy>.yaml` 覆盖常用字段 |
-| `--mode total` | 只读取完整配置 |
-| `--launcher python` | 默认，单机单卡 |
-| `--launcher accelerate` | 单机多卡，需先配置 `configs/accelerate/accelerate_config.yaml` |
-| `--dry-run` | 只打印解析后的命令和配置，不真正启动训练 |
-| `--no-timestamp` | 不为输出目录追加时间戳 |
-
-</details>
-
-> 📘 更多说明见 [LeRobot 模型训练](https://www.letools.lejurobot.com/docs.html#tutorials/lerobot_training.md) · [原生模型训练](https://www.letools.lejurobot.com/docs.html#tutorials/model_training.md)
-
----
-
-### 🚁 Step 3 — 推理部署
-
-编辑 `configs/deploy/deploy.yaml`：
-
-```yaml
-env:
-  inference_env: sim                      # sim=仿真, real=真机
-  platform_type: "4pro"
-  which_arm: both
-  eef_type: rq2f85
-  ros_rate: 10
-
-inference:
-  policy_type: act                        # 策略名称
-  pretrained_path: /path/to/checkpoint    # 权重路径
-  task_prompt: "robot manipulation"       # VLA 策略需指定 prompt
-```
-
-```bash
-python kuavo_deploy/eval.py
-```
-
-<details>
-<summary>🔌 外部模型部署</summary>
-
-外部模型位于 `kuavo_model/external_models/`，当前集成：
-
-- `openpi` · `gr00tn1d7` · `lingbot-vla` · `lingbot-vla-v2`
-
-均可通过 `kuavo_server` adapter 接入统一部署流程。使用外部模型时：
-1. 先启动模型服务器
-2. 在部署配置中设置 `inference.policy_type: client`
-
-</details>
-
-> 📘 详情见 [推理与部署](https://www.letools.lejurobot.com/docs.html#tutorials/inference.md)
-
----
-
-## 🗂️ 项目结构
-
-```text
-.
-├── configs/                    # 数据、训练、部署、平台配置
-│   ├── data/                   # Rosbag -> LeRobot 数据转换配置
-│   ├── train/lerobot/          # LeRobot simple/total 训练配置
-│   ├── deploy/                 # 仿真 / 真机部署配置
-│   ├── platform/               # Kuavo 平台关节与机器人映射
-│   └── accelerate/             # 多卡训练配置
-├── kuavo_data/                 # 数据转换与数据处理工具
-├── kuavo_model/                # 训练入口与外部模型目录
-├── kuavo_deploy/               # ROS 部署、评测、仿真/真机环境
-├── kuavo_server/               # 标准化模型服务 adapter
-├── third_party/                # LeRobot 等第三方子模块
-├── lerobot_patches/            # 上游兼容补丁
-└── outputs/                    # 训练与评测输出
-```
-
-## 📚 文档导航
-
-
-| 主题           | 文档                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------ |
-| 项目介绍         | [查看文档](https://www.letools.lejurobot.com/docs.html#get_started/intro.md)          |
-| 安装指南         | [查看文档](https://www.letools.lejurobot.com/docs.html#get_started/installation.md)   |
-| 快速开始         | [查看文档](https://www.letools.lejurobot.com/docs.html#tutorials/quick_start.md)      |
-| 数据准备         | [查看文档](https://www.letools.lejurobot.com/docs.html#tutorials/data_preparation.md) |
-| LeRobot 模型训练 | [查看文档](https://www.letools.lejurobot.com/docs.html#tutorials/lerobot_training.md) |
-| 外挂模型训练       | [查看文档](https://www.letools.lejurobot.com/docs.html#tutorials/model_training.md)   |
-| 推理与部署        | [查看文档](https://www.letools.lejurobot.com/docs.html#tutorials/inference.md)        |
-| 新策略拓展        | [查看文档](https://www.letools.lejurobot.com/docs.html#tutorials/bring_policies.md)   |
-
-
-
-## 💬 支持与反馈
-
-我们鼓励通过 GitHub 渠道反馈问题，使之可被搜索、归档，也方便后来者复用。
-
-
-| 我想要...           | 推荐渠道                                                                                                                   |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 报告 Bug 或运行时报错    | [GitHub Issues](https://github.com/LejuRobotics/LeTools-Learning/issues/new?labels=bug)（请附环境信息、复现步骤、完整 traceback） |
-| 提交新功能建议 / 模型接入需求 | [GitHub Issues](https://github.com/LejuRobotics/LeTools-Learning/issues/new?labels=enhancement)                   |                   |
-| 国内用户交流群          | QQ 群 / 微信群入群方式见 [社区交流](https://www.letools.lejurobot.com/docs.html#troubleshooting/community.md)        |
-| 项目合作 / 企业级支持     | [lejurobot@lejurobot.com](mailto:lejurobot@lejurobot.com)                                                              |
-
-
-**提交 Issue 前请先：**
-
-1. 搜索 [已有 Issues](https://github.com/LejuRobotics/LeTools-Learning/issues?q=is%3Aissue) 和 [常见问题 FAQ](https://www.letools.lejurobot.com/docs.html#troubleshooting/faq.md)，避免重复。
-2. 阅读 [贡献指南](https://github.com/LejuRobotics/LeTools-Learning/blob/main/CONTRIBUTING.md) 了解分支策略与 PR 流程。
-3. 使用对应的 [Issue 模板](https://github.com/LejuRobotics/LeTools-Learning/issues/new/choose)，填全环境与复现信息。
-
-**响应预期：** 本项目由乐聚机器人算法团队在工作时间维护。我们会尽力响应所有公开渠道的反馈，但**不对修复时间作正式 SLA 承诺**；如需企业级保障，请走商业合作邮箱。
-
-**乐聚内部成员：内部沟通渠道**（外部用户可忽略）
-
-内部沟通流程不公开维护在本仓库，请通过以下入口：
-
-- **KDC 用户群**（飞书）：日常使用答疑
-- **飞书表格**：缺陷提报 / 意见反馈 填入飞书表格，将会按严重等级流转（严重缺陷 → 紧急修复；普通缺陷 → 算法部临时方案 + 正式版本修复；意见建议 → 评审后纳入计划）
-- **飞书项目**：如需新增全新的功能（如新模型接入）走正式需求流程
-
-详细流程请见公司内部 Wiki。
-
-## 🙏 致谢
-
-本项目构建在以下开源项目和生态之上：
-
-- [LeRobot](https://github.com/huggingface/lerobot)
-- [OpenPI](https://github.com/Physical-Intelligence/openpi)
-- [NVIDIA Isaac GR00T](https://github.com/NVIDIA/Isaac-GR00T)
-- [Lingbot-VLA](https://github.com/robbyant/lingbot-vla)
-- Kuavo 人形机器人软件生态
-
-## 📄 许可证
-
-本仓库基于 [GNU General Public License v3.0](LICENSE) 开源。
+This repository is a fork of the upstream LeTools-Learning codebase and retains its `LICENSE`, `NOTICE`, and `README_UPSTREAM.md`. OpenLET task data, KUAVO-VLA checkpoints, and the Qwen3-VL backbone follow their respective organizers' and model owners' terms. The report was prepared for CSC5051/CSC6052/MDS5110 Natural Language Processing, Fall 2026.

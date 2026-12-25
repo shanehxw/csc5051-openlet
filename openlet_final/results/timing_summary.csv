@@ -1,0 +1,4 @@
+condition,h,success,steps,duration_s,nominal_s,slowdown_x,action_timestamp_span_s,chunk_mean_ms,chunk_p95_ms,chunk_max_ms,chunk_requests,chunk_note
+LET-zero-shot,25,0,700,739.404,70,10.56,608.612,6239.038,14851.228,22452.270,53,client CSV latency_chunks_let.csv
+OpenLET-40k,25,0,700,778.011,70,11.11,628.108,,,,,approx 3.5 s per chunk from server log summary
+OpenLET-40k,50,0,700,683.248,70,9.76,553.225,,,,,approx 3.5 s per chunk from server log summary

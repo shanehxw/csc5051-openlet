@@ -1,0 +1,35 @@
+# OpenLET task1 · client mode · 1 episode(s) · SYNCHRONOUS (no async chunking)
+# Diagnostic copy: removes chunk prefetch/overlap/drop so the executed actions
+# are exactly the model's chunk. Used to separate policy accuracy from the
+# 3.5 s tunnel latency seen with async_inference: true.
+env:
+  inference_env: sim
+  platform_type: "5w"
+  5w_wholebody: false
+  5w_base_move: false
+  which_arm: right
+  eef_type: sg100
+  sg100_dof_needed: 11
+  sg100_dof_offset: 0
+  is_binary: false
+  ros_rate: 10
+  image_size: [640, 480]
+  head_init: [0.0, 0.349]      # must match simulation/dataset head pitch
+  camera_encoding: jpeg
+  enable_action_interpolation: true
+  control_rate: 100
+  execution_mode: inline
+
+inference:
+  policy_type: client
+  eval_episodes: 1
+  seed: 42
+  start_seed: 42
+  max_episode_steps: 700
+  task_prompt: "Pick and Place"   # exact string from task1 meta/tasks.parquet
+  async_inference: false
+  async_timeout_s: 120
+  actions_per_chunk: null
+  chunk_size_threshold: 0.5
+  aggregate_fn_name: exp
+  rtc_enabled: false

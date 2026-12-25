@@ -1,0 +1,2 @@
+timestamp,episode,success,steps,duration_s,chunk_requests,avg_infer_ms,p95_infer_ms,max_infer_ms
+2026-12-04T10:06:10.706,0,0,700,739.404,53,6239.038,14851.228,22452.270

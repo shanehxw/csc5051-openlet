@@ -1,0 +1,108 @@
+# Smoke test for vision-tower LoRA post-training.
+# Goal: verify plumbing (adapter injection, frozen base, optimizer groups,
+# val-loss path, memory) in ~20 steps -- not to learn anything.
+
+model:
+  # Init from the post-trained 40k weights (expert already trained).
+  # Loading through hf_ckpt avoids the DCP key mismatch caused by LoRA
+  # wrapping nn.Linear as <name>.base_layer.
+  model_path: /path/to/openlet/outputs/task1_parts_pick/checkpoints/global_step_40000/hf_ckpt
+  tokenizer_path: /path/to/openlet/models/Qwen3-VL-4B-Instruct
+  post_training: true
+  adanorm_time: true
+  config_key: LingbotVLAV2Config
+  rtc_training_max_delay: 0
+  moe_implementation: fused
+
+data:
+  datasets_type: vla
+  data_name: task1_parts_pick
+  train_path: /path/to/openlet/data/Embodied-Data-Manipulation-Challenge/sim/task1_parts_pick/lerobot
+  robot_config_root: /path/to/openlet/configs/robot_configs
+  joints:
+    - arm.position: 14
+    - effector.position: 22
+  cameras:
+    - head_cam_h
+    - wrist_cam_r
+  prompt_type: global
+  norm_type:
+    - arm.position: meanstd
+    - effector.position: meanstd
+  num_workers: 2
+  use_future_image: true
+  norm_stats_file: /path/to/openlet/configs/norm_stats/task1_parts_pick.json
+  val_ratio: 0.1
+  val_seed: 42
+
+train:
+  output_dir: /path/to/openlet/outputs/task1_lora_smoke
+  chunk_size: 50
+  moe_monitor_interval: 1000
+  enable_gradient_checkpointing: true
+  precompute_grid_thw: true
+  vlm_causal: true
+  vlm_fsdp: true
+  attention_implementation: flex_cached
+  use_moe: true
+  token_moe_layers: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
+  token_num_experts: 32
+  token_top_k: 4
+  token_moe_intermediate_size: 512
+  token_shared_intermediate_size: 704
+  bias_update_speed: 0
+  sequence_wise_mode: per_sequence
+  sequence_wise_loss_coeff: 1.0e-3
+  router_z_loss_coeff: 1.0e-4
+  router_activation: sigmoid
+  routed_scaling_factor: 4.0
+  use_shared_expert_gate: false
+  use_moe_expert_lr: true
+  data_parallel_mode: fsdp2
+  enable_full_shard: false
+  module_fsdp_enable: true
+  use_compile: false
+  use_wandb: false
+  rmpad: false
+  rmpad_with_pos_ids: false
+  ulysses_parallel_size: 1
+  freeze_vision_encoder: true
+  train_expert_only: false
+  tokenizer_max_length: 72
+  action_dim: 55
+  max_action_dim: 55
+  max_state_dim: 55
+
+  use_lora: true
+  lora_r: 8
+  lora_alpha: 16
+  lora_dropout: 0.05
+  lora_targets: 'blocks\.\d+\.(attn\.qkv|attn\.proj|mlp\.linear_fc1|mlp\.linear_fc2)'
+  lora_lr: 1.0e-4
+  train_visual_mergers: true
+  merger_lr: 5.0e-5
+  muon_exclude_name_patterns: ["lora_", "merger"]
+
+  optimizer: muon
+  lr: 5.0e-5
+  weight_decay: 0.01
+  lr_decay_style: cosine
+  lr_warmup_ratio: 0.03
+  num_train_epochs: 29000
+  micro_batch_size: 1
+  global_batch_size: 1
+  max_steps: 20
+  ckpt_manager: dcp
+  save_steps: 100000              # no checkpoint inside the smoke window
+  save_epochs: 29000
+  enable_mixed_precision: true
+  enable_fp32: false
+  enable_resume: false            # train from hf_ckpt, fresh optimizer
+
+  val_eval_interval: 10           # exercise the val path mid-run too
+  val_at_start: true
+  val_at_end: true
+  val_batch_size: 1
+  val_num_workers: 2
+  val_max_batches: 2
+  val_seed: 12345

@@ -1,0 +1,321 @@
+\documentclass{article}
+
+\usepackage[final]{neurips_2024}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{multirow}
+\usepackage{siunitx}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{threeparttable}
+
+\sisetup{detect-all=true}
+\raggedbottom
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\setlist[itemize]{leftmargin=1.25em,itemsep=1pt,topsep=2pt,parsep=0pt}
+\setlist[enumerate]{leftmargin=1.5em,itemsep=1pt,topsep=2pt,parsep=0pt}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!45!black,
+  citecolor=blue!45!black,
+  urlcolor=blue!45!black,
+  pdftitle={Task-Aware but Timing-Mismatched: Diagnosing Remote Inference Latency in a Frozen-Vision VLA for Pick-and-Place},
+  pdfauthor={Xingwei Huang}
+}
+
+\makeatletter
+\renewcommand{\@noticestring}{CSC5051/CSC6052/MDS5110 Natural Language Processing \quad Final Project Report \quad Fall 2026}
+\makeatother
+
+\title{Task-Aware but Timing-Mismatched: Diagnosing Remote Inference Latency in a Frozen-Vision VLA for Pick-and-Place}
+
+\author{%
+  Xingwei Huang (Student ID: 226040574)\thanks{Code and configuration snapshots are archived in the team repository \texttt{csc5051-openlet} and are available from the author on request. Course project for CSC5051/CSC6052/MDS5110 Natural Language Processing, Fall 2026.} \\
+  School of Science and Engineering \\
+  The Chinese University of Hong Kong, Shenzhen \\
+  Shenzhen, Guangdong, China \\
+  \texttt{226040574@link.cuhk.edu.cn}
+}
+
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+OpenLET Task 1 asks a simulated humanoid robot to pick three cylinders from a bin and place them into a target bin under a fixed 18-dimensional right-arm action space. A 40,000-step post-trained vision-language-action (VLA) policy executes the task structure---reaching, closing, and withdrawing about eight times---but succeeds in 0 of 1 diagnostic episode; the unadapted base model does not attempt a grasp. We argue that the leading explanation is a timing mismatch in the evaluation loop rather than missing task knowledge. Inference ran on a remote cloud GPU through an SSH tunnel while the MuJoCo simulator ran locally at a nominal 10\,Hz. Each chunk took about 3.5\,s for the 40k policy and 6.2\,s on average (95th percentile 14.9\,s) for the base model, so 700-step episodes that should last 70\,s took 683--778\,s; chunk latency exceeded the 2.5\,s horizon of 25-step chunks and starved the controller. Under this stop-and-go loop, a task-aware policy can close on empty space even when its action semantics are right, so 1--2\,cm misses cannot be attributed to policy precision alone. A secondary rank-8 low-rank adaptation (LoRA) of 24 vision-transformer blocks plus trained visual mergers and action expert reduces validation action-flow loss from 0.0528 to 0.0355. No closed-loop gain is claimed: the adapted weights were not merged or rolled out, and a local-inference control is still needed to confirm the latency explanation.
+\end{abstract}
+
+\section{Introduction}
+
+A robot that reaches toward the correct object but closes its gripper a centimetre too early is not the same as a robot that does not understand the task. The distinction matters because the two failures call for different remedies: better visual grounding, a stronger action head, or a fix to the execution loop. We study this distinction on Task 1 of the OpenLET embodied-AI challenge \citep{openlet2026repo}, a simulated three-cylinder pick-and-place task. A 40,000-step post-trained VLA policy, which we call OpenLET-40k, learns the reach--close--withdraw structure of the task and attempts about eight grasps, but succeeds in 0 of 1 diagnostic episode. The unadapted base model, LET, does not attempt a grasp. A natural reading is that 40k is task-aware but precision-limited. That reading assumes the policy was evaluated in the closed-loop timing regime it was trained for. It was not: every observation went to a remote cloud GPU over an SSH tunnel while the MuJoCo simulator ran locally.
+
+Timing is part of the control interface: 700 steps at 10\,Hz span 70\,s, and a 25-step chunk spans 2.5\,s, yet remote chunks took about 3.5\,s for OpenLET-40k and 6.24\,s on average for LET (95th percentile 14.85\,s), while episodes took 683--778\,s. The local loop alternates between waiting for the model and executing a precomputed chunk, at a nonuniform cadence far from 10\,Hz. Such a loop can produce empty-gripper closures even when the policy's action semantics are right; the official submission runs the policy in the simulator's container, so remote diagnostics are not equivalent to deployment.
+
+We ask (i) what timing and behavior traces support, and (ii) whether vision-side adaptation improves the action objective. The timing evidence makes remote-inference/local-simulation latency our leading explanation, though no local-inference control yet proves it. Zero-shot LET does not attempt the task, while OpenLET-40k approaches, closes, and withdraws; doubling the horizon changes neither success nor behavior. As a secondary result, 3.15\,M LoRA parameters plus trained mergers and action expert reduce validation action-flow loss by 32.9\% over 10,000 steps. We do not turn that number into a success claim.
+
+Our contributions are:
+\begin{itemize}
+  \item \textbf{Timing diagnosis.} LET, 40k at $h=25$, and 40k at $h=50$ all fail (0/1) in 683--778\,s instead of 70\,s; remote chunks take 3.5--6.24\,s and are longer than a 25-step action horizon. The 40k policy still reaches and attempts grasps, so the leading cause is a timing-mismatched evaluation loop, not missing task knowledge or proven policy imprecision.
+  \item \textbf{Adaptation.} Rank-8 LoRA on 24 ViT blocks, 109.1\,M trained merger parameters, and continued action-expert training with an episode-level 450/50 split and fixed validation noise reduce validation VLA flow loss from 0.0528 to 0.0355 ($-32.9\%$).
+  \item \textbf{Claim boundary.} The latency explanation is not yet causally confirmed, and the loss reduction is not evidence of a success gain; we specify the local-inference control, merge, multi-seed, and ablation tests needed next.
+\end{itemize}
+
+\section{Related Work}
+
+\noindent\textbf{Vision-language-action policies.}
+RT-2 treats robot actions as language-like tokens and co-fine-tunes a vision-language model on web and robot data \citep{brohan2023rt2}. OpenVLA trains an open 7B VLA on 970k demonstrations and shows that LoRA fine-tuning is practical on consumer GPUs \citep{kim2024openvla}. Octo learns a generalist policy from 800k trajectories with flexible fine-tuning to new sensors and action spaces \citep{octo2024}, while $\pi_0$ replaces discrete action tokens with a flow-matching action head on top of a pretrained VLM \citep{black2024pi0}. LingBot-VLA 2.0 extends this family with a Qwen3-VL backbone, a 32-expert mixture-of-experts action expert, and depth/video predictive pretraining \citep{wu2026lingbot,bai2025qwen3vl}. OpenLET-40k is a task-specific post-training of that recipe; its backbone already supplies visual and semantic features, so the question is how to adapt a policy that is task-aware but imprecise.
+
+\noindent\textbf{Adaptation and evaluation gap.}
+LoRA freezes a base weight matrix and learns a low-rank update initialized to zero, so the adapted model starts at the base function \citep{hu2022lora}. It is an attractive way to add capacity to a frozen vision tower, but lower validation loss is not better closed-loop control: small action errors can compound through contact, and a split created after base training can mislead. VLA work reports task success as the primary endpoint, whereas adaptation work often reports losses and accuracy \citep{kim2024openvla,black2024pi0}. These endpoints answer different questions. We therefore pair a controlled failure diagnosis with a targeted vision-side adaptation and state what the validation evidence can and cannot support.
+
+\section{Task and Method}
+
+\subsection{Task and observational contract}
+
+At control step $t$, the policy receives an observation
+\begin{equation}
+  o_t = \bigl(I_t^{\mathrm{head}},\, I_t^{\mathrm{wrist}},\, s_t,\, p\bigr),
+  \label{eq:obs}
+\end{equation}
+where $I_t^{\mathrm{head}}$ and $I_t^{\mathrm{wrist}}$ are RGB images from the head and right-wrist cameras at $640\times480$ resolution and 10\,Hz, $s_t\in\mathbb{R}^{18}$ is the robot state (7 right-arm joints plus 11 joints of the SG100 hand), and $p=\text{``Pick and Place''}$ is the fixed language prompt. The policy predicts an action chunk
+\begin{equation}
+  \hat{a}_{t:t+H-1} = \bigl(\hat{a}_t,\ldots,\hat{a}_{t+H-1}\bigr)\in\mathbb{R}^{H\times18},\qquad H=50,
+  \label{eq:chunk}
+\end{equation}
+and the controller executes the first $h$ actions before re-planning, with $h\in\{25,50\}$ in the diagnostic runs. The robot's base is fixed, the right arm is active, and the head pitch is 20$^\circ$, matching collection. An episode has a 700-step budget. Success is strict: all three cylinders must be placed and the source-bin conveyor step completed. At 10\,Hz, a 700-step episode has a 70\,s nominal clock and a 25- or 50-step chunk spans 2.5 or 5.0\,s; the remote diagnostics in this report violate this contract (Section~5.1).
+
+\subsection{Model architecture and what the 40k checkpoint changed}
+
+Our policy follows the LingBot-VLA 2.0 architecture \citep{wu2026lingbot}. A Qwen3-VL-4B backbone \citep{bai2025qwen3vl} encodes the prompt and both images through a 24-block vision transformer (ViT) and a set of DeepStack visual mergers. The resulting multimodal states condition a 36-layer, 32-expert mixture-of-experts action expert, which generates the action chunk with a flow-matching head. The deployed model has 6.226\,B parameters: 4.02\,B in the language model, 1.79\,B in the action expert, 0.30\,B in the ViT blocks, 0.11\,B in the mergers, and under 0.01\,B elsewhere.
+
+A tensor-level comparison shows what post-training changed. The maximum absolute parameter difference between LET and OpenLET-40k is 0.0 for visual and language-model tensors and 0.232 for action-expert tensors. Thus 40k post-training left the vision-language backbone untouched and concentrated learning in the action side. A vision-side adaptation is therefore a genuine intervention: the visual representation consumed by the 40k action expert had never been updated for the target geometry.
+
+\subsection{Diagnosis before adaptation}
+
+Before adding parameters, we compare zero-shot LET ($h=25$) with OpenLET-40k ($h=25$ and $h=50$) under the same input contract. The comparison tests four explanations: task semantics might come from post-training (if the base never attempts a grasp); the 25-step chunk might truncate the grasp before closure (if $h=50$ fixes it); the $256\times256$ resize might leave too few pixels for localization; or remote inference and the local simulator might run at mismatched clocks. Section~5.1 shows that resizing is unlikely and that timing is best supported by the available evidence; without a local-inference rollout, we treat it as the leading cause rather than a proven one. The $640\times480$ contract stays fixed.
+
+\subsection{Vision-side adaptation}
+
+Figure~\ref{fig:pipeline} summarizes the adapted model. We inject LoRA into the query-value, output-projection, and two feed-forward linear layers of every ViT block. For a frozen base weight $W_0$, the adapted linear map is
+\begin{equation}
+  h = W_0 x + \frac{\alpha}{r} B A x,
+  \label{eq:lora}
+\end{equation}
+where $A\in\mathbb{R}^{r\times d_{\mathrm{in}}}$, $B\in\mathbb{R}^{d_{\mathrm{out}}\times r}$, $r=8$, $\alpha=16$, and $B$ is initialized to zero. With dropout 0.05 on the LoRA branch, this adds 3.15\,M trainable parameters across 24 blocks (96 wrapped modules). The zero initialization guarantees that the adapted model reproduces OpenLET-40k at step 0.
+
+LoRA alone would only reweight features inside the ViT; it would not change how they are projected into the language model. We therefore also train the visual mergers, including the DeepStack merger list, which contain 109.1\,M parameters. The language model stays frozen, and the action expert remains fully trainable at a reduced learning rate so that it can co-adapt to the changed visual tokens. The new vision-side parameters total 112.26\,M, or 1.8\% of the 6.23\,B model; counting the action expert, 1.90\,B parameters (30.5\%) receive gradients. This is a combined recipe, not a LoRA-only ablation, and we interpret it accordingly.
+
+The action expert is trained with the model's flow-matching objective. For a normalized target action chunk $x_1$, noise $x_0\sim\mathcal{N}(0,I)$, and $t\sim\mathrm{Uniform}(0,1)$, let $x_t=(1-t)x_0+t x_1$. The primary loss is
+\begin{equation}
+  \mathcal{L}_{\mathrm{FM}}(\theta)
+  = \mathbb{E}_{x_0,x_1,t}\!\left[
+    \left\| v_\theta(x_t,t,o_t,p) - (x_1-x_0) \right\|_2^2
+  \right],
+  \label{eq:fm}
+\end{equation}
+where $v_\theta$ is the velocity predicted by the action expert. The training objective adds a router $z$-loss ($10^{-4}$) and a sequence-wise term ($10^{-3}$). Validation logs both total and pure VLA loss; we use the latter as the primary adaptation diagnostic because it is unaffected by auxiliary terms and directly reflects the action distribution.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/pipeline.pdf}
+  \caption{Task 1 policy and adaptation boundary. Blue blocks are frozen; orange blocks receive gradients. The ViT keeps its base weights and gains rank-8 LoRA in all 24 blocks; the visual mergers and action expert are trained, while the 4.0\,B language model is frozen. Zero-initialized LoRA makes the step-0 model match 40k.}
+  \label{fig:pipeline}
+\end{figure}
+
+\section{Experimental Setup}
+
+\subsection{Data and episode-level validation split}
+
+We use the Task 1 LeRobot training split released with OpenLET: 500 episodes, 208,152 frames, two cameras (\texttt{head\_cam\_h} and \texttt{wrist\_cam\_r}), 18-dimensional state and action vectors, and 50-step action chunks at 10\,Hz. We hold out 50 episodes (20,808 frames) by episode with seed 42 and train on the remaining 450 episodes (187,344 frames). An episode-level split is necessary because adjacent frames share an action chunk and future-image targets. We build absolute-frame-index subsets from episode boundaries; the training and validation frames are disjoint and cover all 208,152 frames.
+
+Crucially, the split was introduced after OpenLET-40k had been trained on all 500 episodes. The 50 validation episodes are excluded from LoRA updates but were not held out from the base model's training. For the adapted model they measure fit outside the adaptation set; for 40k they are in-sample data. We therefore call the quantity \emph{validation loss}, not an unbiased generalization estimate for 40k. Normalization was not recomputed on the train subset.
+
+\subsection{Controlled rollout conditions and metrics}
+
+All rollout diagnostics use the official Linux simulator environment, seed 28, a 700-step budget, the right arm, head pitch 20$^\circ$, and the same two-camera contract. Conditions are zero-shot LET with $h=25$ (asynchronous client, prefetch threshold 0.5), and OpenLET-40k with $h=25$ or $h=50$ (synchronous client, no prefetch). One episode per condition diagnoses behavior, not a success probability. We record success, steps, wall-clock duration, the executed 18-dimensional action trace, and client-side chunk latency; action timestamps expose cadence and gaps. Since inference ran on a cloud L40S through an SSH tunnel while the simulator ran locally, wall-clock includes transfer, inference, and controller waiting. This is an observational diagnosis, not a controlled latency intervention.
+
+For adaptation, validation runs at step 0 and every 1,000 steps on 100 fixed batches of size 1, with validation noise and flow-matching time drawn using seed 12345. We report total loss and VLA flow-matching loss; the latter is the primary endpoint. Relative change is $(\mathcal{L}_{0}-\mathcal{L}_{10000})/\mathcal{L}_{0}$.
+
+\subsection{Implementation details}
+
+The 10,000-step run starts from the 40k \texttt{hf\_ckpt} weights with a fresh optimizer and \texttt{enable\_resume=false}. It uses mixed precision on one 48\,GB L40S GPU with global batch size 2 (micro-batch 1, gradient accumulation 2). LoRA parameters use AdamW at $1\times10^{-4}$; mergers use AdamW at $5\times10^{-5}$; the action expert uses Muon at $5\times10^{-5}$, with routed experts at $2.83\times$ that rate. Weight decay is 0.01, warmup is 3\%, the learning rate decays by cosine schedule to $10^{-7}$, and the seed is 42. The run used 42.1\,GB of GPU memory and 4.06\,s per optimizer step.
+
+The saved 10k artifact is a distributed checkpoint (DCP) with PEFT-style names (\texttt{base\_layer}, \texttt{lora\_A}, \texttt{lora\_B}). Deployment requires merging each LoRA branch into its base weight and restoring original parameter names. The merge script exists in the project archive, but it had not been applied to the 10k artifact at report time, and no post-adaptation simulator episode had been run. All adaptation numbers below are validation results from the training cluster, not closed-loop deployment results.
+
+\section{Results and Analysis}
+
+\subsection{Task-aware behavior runs on a latency-bound loop}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{threeparttable}
+    \caption{Diagnostic rollouts on OpenLET Task 1. Each row is one episode with seed 28, a 700-step budget, right arm, two cameras, and 20$^\circ$ head pitch. A 700-step episode at 10\,Hz has a nominal duration of 70\,s; parentheses show wall-clock divided by 70\,s. Reach--close cycles are approximate counts from action traces and video.}
+    \label{tab:diagnostics}
+    \begin{tabular}{@{}lccccc@{}}
+      \toprule
+      Policy & $h$ & Success & Steps & Wall-clock (s) & Cycles \\
+      \midrule
+      LET (zero-shot) & 25 & 0/1 & 700 & 739.4 (10.6$\times$) & 0 \\
+      OpenLET-40k & 25 & 0/1 & 700 & 778.0 (11.1$\times$) & $\approx 8$ \\
+      OpenLET-40k & 50 & 0/1 & 700 & 683.2 (9.8$\times$) & $\approx 8$ \\
+      \bottomrule
+    \end{tabular}
+    \begin{tablenotes}[flushleft]
+      \footnotesize
+      \item All three episodes hit the 700-step limit. LET uses the asynchronous client; the two 40k rows use the synchronous client.
+    \end{tablenotes}
+  \end{threeparttable}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/diagnosis_and_loss.pdf}
+  \caption{Behavior and adaptation results. (a) Executed elbow action $j_3$ over 700 steps: OpenLET-40k ($h=50$) shows about eight reach--close--withdraw cycles; zero-shot LET makes no systematic approach. (b) Validation loss during the 10,000-step adaptation; VLA flow loss falls from 0.0528 to 0.0355 ($-32.9\%$). The validation episodes were excluded from LoRA updates but seen by the 40k base, so the curve is an adaptation diagnostic, not an unbiased test of 40k generalization.}
+  \label{fig:results}
+\end{figure}
+
+Table~\ref{tab:diagnostics} and Figure~\ref{fig:results}(a) summarize the three diagnostic episodes. All fail at the 700-step limit, so the binary outcome does not separate them; the action traces do. In the LET episode, the executed elbow angle $j_3$ has a standard deviation of 0.11\,rad and a range of 0.73\,rad; the arm is largely outside the head-camera view, hovers in free space, and never aligns with a cylinder. In the 40k episodes, $j_3$ has a standard deviation of about 0.40\,rad and a range of 1.14\,rad, organizing into roughly eight repetitions of approach, gripper closure, and withdrawal. In the wrist view, the fingers close around empty space next to the target cylinder.
+
+Timing is the strongest signal in these diagnostics. A 700-step episode at 10\,Hz should last 70\,s; the three took 683--778\,s, or 9.8--11.1$\times$ nominal. LET's 53 chunk requests averaged 6.24\,s (95th percentile 14.85\,s, maximum 22.45\,s), and the 40k server took about 3.5\,s per chunk. For $h=25$, a 3.5\,s response already exceeds the 2.5\,s action horizon; for $h=50$ it consumes 70\% of the 5.0\,s horizon before the next chunk can be requested. In LET's asynchronous run, prefetch starts with 12 actions (1.2\,s) left, so a 6.24\,s response underruns by about 5.0\,s per chunk. In the synchronous 40k runs, the policy loop blocks at every chunk boundary. Action timestamps span 553--628\,s for 700 steps, with multi-second gaps at chunk boundaries; cadence follows model-response arrival, not a 10\,Hz clock. The policy is not operating in the closed-loop regime it was trained for.
+
+Changing the execution horizon does not repair this mismatch. The $h=25$ and $h=50$ 40k runs both use all 700 steps and produce nearly the same eight cycles, so a 25-step chunk was not truncating the grasp before closure. The $h=50$ server returned actions of shape $(50,18)$; that run is faster (683.2\,s versus 778.0\,s) but still 9.8$\times$ nominal. A 4\,cm cylinder spans about 86 pixels at $640\times480$ and 34 pixels at $256\times256$ (roughly 1.2\,mm per pixel), so resizing is an unlikely primary cause. The 1--2\,cm offset is best read as a symptom recorded under a latency-bound loop, not as proof of a policy precision deficit.
+
+\subsection{Vision-side adaptation reduces the action-flow loss}
+
+Figure~\ref{fig:results}(b) reports the secondary result: VLA flow-matching loss falls from 0.05284 at step 0 (identical to 40k because LoRA is zero-initialized) to 0.03546 at step 10,000 (32.9\% relative; total loss 0.05438 to 0.03676, 32.4\%). The loss falls except for a small uptick at 4,000--5,000 and plateaus near 10k, the latest rather than a selected checkpoint. The 32.9\% gain measures fit to the 50 validation episodes after a combined adapter, merger, and action-expert update while adding only 1.8\% new vision parameters; it says nothing yet about success under a correctly timed closed loop.
+
+\subsection{Failure analysis and limitations}
+
+Remote inference/local-simulation latency is our leading explanation, but not causally proven: no local in-container 40k rollout exists, so residual policy or controller error may remain. The 1--2\,cm offset is therefore a symptom to re-measure, not an established property of the policy. Four constraints bound the claims: (i) the adapted checkpoint has not been evaluated because the 10k DCP was not merged for deployment; (ii) the validation split is post hoc, so 40k's step-0 loss is in-sample; (iii) LoRA is trained alongside the action expert and mergers, so its causal effect is not isolated; (iv) each condition has one episode, LET and 40k use different client modes, and no per-step latency table exists, making this a timing audit rather than a factorial experiment.
+
+\section{Conclusion}
+
+OpenLET-40k is task-aware: it reaches, closes, and withdraws about eight times while zero-shot LET does not attempt a grasp. The remote diagnostic loop, however, violates the policy's timing contract: chunk latency is 3.5--6.24\,s versus 2.5--5.0\,s horizons and 700-step episodes take 683--778\,s instead of 70\,s. The evidence points to a remote-inference/local-simulation timing mismatch rather than missing task knowledge; this remains a leading cause, not a proven one, without a local-inference 40k control. The secondary LoRA result (32.9\% loss reduction) cannot yet be linked to success.
+
+Next: (i) compare local in-container and remote inference for 40k with the same checkpoint, seed, and evaluator; (ii) if local inference succeeds where the remote loop failed, treat the remote failure as an evaluation artifact, otherwise replay dataset actions to separate policy from controller error; (iii) merge and evaluate the 10k checkpoint over five seeds of ten episodes.
+
+\section*{Ethics and Broader Impact}
+
+This study uses simulated trajectories and no human-subject data. Deploying similar adapters on physical robots would require independent safety limits and oversight; the experiment cost 10,000 steps on one 48\,GB GPU (42.1\,GB peak). No new dataset or personal data is released.
+
+\section*{Reproducibility Checklist}
+{\small\noindent\textbf{Data/split.} Task 1 split (500 episodes; 450/50, \texttt{val\_seed}=42); noise seed 12345. \textbf{Code/env.} Team repository \texttt{csc5051-openlet} (configs, logs, traces; available from the author); L40S 48\,GB, PyTorch 2.8.0/CUDA 12.8, BF16, PEFT 0.15.2. \textbf{Artifacts.} Seed 28; 10k PEFT DCP; merge/export pending.\par}
+
+\newpage
+
+\section*{Acknowledgment}
+
+We thank the CSC5051/CSC6052/MDS5110 teaching team for the report template and writing guidance, and the OpenLET organizers for the simulation environment, Task 1 data, and KUAVO-VLA checkpoints. The project builds on the open-source LeTools-Learning, LeRobot, and Qwen3-VL codebases. Any errors are our own.
+
+\section*{Contribution}
+
+\begin{table}[h]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lp{8.6cm}c@{}}
+    \toprule
+    Member & Details & Ratio \\
+    \midrule
+    Xingwei Huang & Conceptualization, data curation, methodology, software, experiments, analysis, visualization, and writing (project alias: Seedfortytwo) & 100\% \\
+    \bottomrule
+  \end{tabular}
+  \caption{Individual contribution. The ratio sums to 100\%.}
+  \label{tab:contribution}
+\end{table}
+
+\section*{Generative AI Use Statement}
+
+A large language model coding and writing assistant was used to organize the project's technical and debugging records, draft and edit prose and \LaTeX{}, and create figures from the logged validation and action-trace data. It did not run new experiments, modify the result files, or generate experimental data. The author verified every number and claim against the source logs and takes full responsibility for the report.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\appendix
+
+\section{Full Validation Record}
+
+\begin{table}[h]
+  \centering
+  \small
+  \begin{threeparttable}
+    \caption{Validation loss at each logged step of the 10,000-step adaptation run. Each row averages 100 fixed batches of size 1. The VLA flow loss is the primary endpoint; total loss includes the router and sequence-wise auxiliary terms.}
+    \label{tab:valfull}
+    \begin{tabular}{@{}rrrr@{}}
+      \toprule
+      Step & Total loss & VLA flow loss & Validation time (s) \\
+      \midrule
+      0     & 0.054382 & 0.052841 & 41.7 \\
+      1,000 & 0.050568 & 0.049107 & 50.6 \\
+      2,000 & 0.047944 & 0.046541 & 48.9 \\
+      3,000 & 0.043364 & 0.041972 & 48.0 \\
+      4,000 & 0.042341 & 0.040974 & 49.8 \\
+      5,000 & 0.043053 & 0.041706 & 48.0 \\
+      6,000 & 0.040564 & 0.039242 & 50.0 \\
+      7,000 & 0.039711 & 0.038407 & 50.1 \\
+      8,000 & 0.037897 & 0.036595 & 50.6 \\
+      9,000 & 0.036749 & 0.035453 & 48.1 \\
+      10,000 & 0.036758 & 0.035462 & 50.9 \\
+      \bottomrule
+    \end{tabular}
+    \begin{tablenotes}[flushleft]
+      \footnotesize
+      \item Values are from \texttt{val\_metrics.jsonl}; the final ``end'' entry at step 10,000 repeats the periodic evaluation and is omitted. The derived table is archived as \texttt{validation\_metrics.csv}.
+    \end{tablenotes}
+  \end{threeparttable}
+\end{table}
+
+\section{Additional Method and Deployment Details}
+
+\begin{table}[h]
+  \centering
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{threeparttable}
+    \caption{Parameter budget of OpenLET Task 1 and the training status of each component in the 10k adaptation run. ``New'' excludes the frozen base weights.}
+    \label{tab:params}
+    \begin{tabular}{@{}lrrl@{}}
+      \toprule
+      Component & Parameters (M) & Share of total & Status in adaptation \\
+      \midrule
+      Language model & 4,022.5 & 64.6\% & frozen \\
+      Action expert (32-expert MoE) & 1,786.7 & 28.7\% & fully trained \\
+      ViT blocks & 302.3 & 4.9\% & frozen base + 3.15\,M LoRA \\
+      Visual mergers & 109.1 & 1.8\% & fully trained \\
+      ViT other + remaining & 5.8 & 0.1\% & frozen \\
+      \midrule
+      Total & 6,226.4 & 100.0\% & 1,899.0\,M trainable (30.5\%) \\
+      \bottomrule
+    \end{tabular}
+    \begin{tablenotes}[flushleft]
+      \footnotesize
+      \item Counts compare with the 40k checkpoint. The 112.26\,M new vision-side parameters are 1.8\% of the model; the rest of the trainable set is the action expert.
+    \end{tablenotes}
+  \end{threeparttable}
+\end{table}
+
+\noindent\textbf{Remote evaluation pipeline and timing audit.}
+Diagnostics used a cloud policy server reached through an SSH tunnel from the local MuJoCo simulator. JPEG-encoding the two camera images cut requests from 7.37\,MB to 74--110\,KB; cloud-local inference was 0.76--0.89\,s per chunk, with 1.1--2.5\,s end-to-end depending on the tunnel. LET averaged 6.24\,s per chunk over 53 requests (p95 14.85\,s, max 22.45\,s); 40k averaged about 3.5\,s. A 700-step episode at 10\,Hz has a 70\,s nominal clock, whereas executed-action timestamps alone span 553--628\,s and total wall-clock is 683--778\,s. With async prefetch at 0.5, a new chunk is requested with 12 actions (1.2\,s) left, so a 6.24\,s reply underruns by about 5\,s; synchronous runs block at each boundary. When a policy step exceeds 10\,Hz, the simulator's rate limiter returns immediately, so cadence follows inference arrival.
+
+\noindent\textbf{What was checked and excluded.}
+Before adaptation, we verified the prompt, camera keys, right-arm state/action layout, 20$^\circ$ head pitch, SG100 hand mapping, and chunk shape. Both $h=25$ and $h=50$ returned 700-step episodes with the same failure, excluding chunk truncation; resizing is an unlikely primary cause. Latency is the leading explanation; visual localization, action precision, and controller kinematics remain unseparated until a local-inference control is run.
+
+\noindent\textbf{Artifact status.}
+The 10k checkpoint is a PEFT-named distributed checkpoint; merging requires streaming shards and computing $W_0+(\alpha/r)BA$ before restoring original names. The prepared script verifies the key set against the 40k \texttt{hf\_ckpt}. This was not completed for the formal artifact, so we make no deployment or simulator-performance claim.
+
+\end{document}

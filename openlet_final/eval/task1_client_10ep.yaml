@@ -1,0 +1,34 @@
+# OpenLET task1 · client mode · 10 episode(s)
+# Usage: python kuavo_deploy/eval.py <this file>  → menu auto_test
+# Model server runs on cloud L40S, reached via SSH tunnel to 127.0.0.1:5555.
+env:
+  inference_env: sim
+  platform_type: "5w"
+  5w_wholebody: false
+  5w_base_move: false
+  which_arm: right
+  eef_type: sg100
+  sg100_dof_needed: 11
+  sg100_dof_offset: 0
+  is_binary: false
+  ros_rate: 10
+  image_size: [640, 480]
+  head_init: [0.0, 0.349]      # must match simulation/dataset head pitch
+  camera_encoding: jpeg
+  enable_action_interpolation: true
+  control_rate: 100
+  execution_mode: inline
+
+inference:
+  policy_type: client
+  eval_episodes: 10
+  seed: 42
+  start_seed: 42
+  max_episode_steps: 700
+  task_prompt: "Pick and Place"   # exact string from task1 meta/tasks.parquet
+  async_inference: true
+  async_timeout_s: 120
+  actions_per_chunk: null
+  chunk_size_threshold: 0.5
+  aggregate_fn_name: exp
+  rtc_enabled: false

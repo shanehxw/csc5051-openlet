@@ -1,0 +1,4 @@
+condition,client_mode,h,seed,success,steps,wall_clock_s,nominal_s,slowdown_x,reach_close_cycles,notes
+LET-zero-shot,async,25,28,0,700,739.404,70,10.56,0,no grasp attempt; arm stays away from target bin
+OpenLET-40k,sync,25,28,0,700,778.011,70,11.11,8,repeated reach-close-withdraw; gripper closes on empty space
+OpenLET-40k,sync,50,28,0,700,683.248,70,9.76,8,h=50 verified by server response shape (50 18); still 9.76x nominal

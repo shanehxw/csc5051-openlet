@@ -1,0 +1,37 @@
+# OpenLET 2026 winter · task1_parts_pick · feature mapping
+# observation.state[18] = right arm[0:7] + right SG100 hand[7:18]
+# action[18]            = right arm[0:7] + right SG100 hand[7:18]
+# cameras               = head_cam_h + wrist_cam_r
+states:
+  - observation.state.arm.position:
+      origin_keys:
+        - observation.state:
+            start: 0
+            end: 7
+  - observation.state.effector.position:
+      origin_keys:
+        - observation.state:
+            start: 7
+            end: 18
+
+actions:
+  - action.arm.position:
+      origin_keys:
+        - action:
+            start: 0
+            end: 7
+      subtract_state: false
+  - action.effector.position:
+      origin_keys:
+        - action:
+            start: 7
+            end: 18
+      subtract_state: false
+
+images:
+  - observation.images.head_cam_h:
+      origin_keys: observation.images.head_cam_h
+  - observation.images.wrist_cam_r:
+      origin_keys: observation.images.wrist_cam_r
+
+norm_stats: /root/letools-learning/configs/openlet/task1/norm_stats.json

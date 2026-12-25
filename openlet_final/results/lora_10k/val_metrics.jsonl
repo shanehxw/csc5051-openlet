@@ -1,0 +1,12 @@
+{"step": 0, "tag": "start", "loss": 0.0543819522857666, "vla_loss": 0.052841110229492186, "batches": 100, "samples": 100, "seconds": 41.70776295661926}
+{"step": 1000, "tag": "periodic", "loss": 0.050568218231201174, "vla_loss": 0.049107232093811036, "batches": 100, "samples": 100, "seconds": 50.61581516265869}
+{"step": 2000, "tag": "periodic", "loss": 0.047944374084472656, "vla_loss": 0.046540651321411136, "batches": 100, "samples": 100, "seconds": 48.853721380233765}
+{"step": 3000, "tag": "periodic", "loss": 0.04336430072784424, "vla_loss": 0.04197279453277588, "batches": 100, "samples": 100, "seconds": 48.03432655334473}
+{"step": 4000, "tag": "periodic", "loss": 0.042341089248657225, "vla_loss": 0.04097421646118164, "batches": 100, "samples": 100, "seconds": 49.801839113235474}
+{"step": 5000, "tag": "periodic", "loss": 0.04305318832397461, "vla_loss": 0.04170639991760254, "batches": 100, "samples": 100, "seconds": 48.01225399971008}
+{"step": 6000, "tag": "periodic", "loss": 0.04056411266326904, "vla_loss": 0.03924206495285034, "batches": 100, "samples": 100, "seconds": 50.038188457489014}
+{"step": 7000, "tag": "periodic", "loss": 0.03971116781234741, "vla_loss": 0.03840698719024658, "batches": 100, "samples": 100, "seconds": 50.09578609466553}
+{"step": 8000, "tag": "periodic", "loss": 0.03789735555648804, "vla_loss": 0.036595160961151126, "batches": 100, "samples": 100, "seconds": 50.56174898147583}
+{"step": 9000, "tag": "periodic", "loss": 0.036749448776245114, "vla_loss": 0.03545276165008545, "batches": 100, "samples": 100, "seconds": 48.142759799957275}
+{"step": 10000, "tag": "periodic", "loss": 0.0367583441734314, "vla_loss": 0.03546192169189453, "batches": 100, "samples": 100, "seconds": 50.875550508499146}
+{"step": 10000, "tag": "end", "loss": 0.03675757646560669, "vla_loss": 0.03546114683151245, "batches": 100, "samples": 100, "seconds": 46.04606056213379}
